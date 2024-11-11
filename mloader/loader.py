@@ -1,4 +1,5 @@
 import logging
+import json
 from collections import namedtuple
 from functools import lru_cache
 from itertools import chain, count
@@ -23,10 +24,10 @@ log = logging.getLogger()
 MangaList = Dict[int, Set[int]]  # Title ID: Set[Chapter ID]
 
 AUTH_PARAMS = {
-    "app_ver": "97",
+    "app_ver": "147",
     "os": "ios",
     "os_ver": "18.1",
-    "secret": "f40080bcb01a9a963912f46688d411a3",
+    "secret": "bf69647e34d695d3114dfe35558e3402",
 }
 
 
@@ -71,7 +72,10 @@ class MangaLoader:
                 "img_quality": self.quality,
             },
         )
-        return Response.FromString(resp.content).success.manga_viewer
+        resp_content = resp.content
+        with open('response.bin', 'wb') as file:
+            file.write(resp_content)
+        return Response.FromString(resp_content).success.manga_viewer
 
     @lru_cache(None)
     def _get_title_details(self, title_id: Union[str, int]) -> TitleDetailView:
@@ -144,9 +148,7 @@ class MangaLoader:
 
     def _download(self, manga_list: MangaList):
         manga_num = len(manga_list)
-        for title_index, (title_id, chapters) in enumerate(
-            manga_list.items(), 1
-        ):
+        for title_index, (title_id, chapters) in enumerate(manga_list.items(), 1):
             title = self._get_title_details(title_id).title
 
             title_name = title.name
@@ -156,12 +158,16 @@ class MangaLoader:
             chapter_num = len(chapters)
             for chapter_index, chapter_id in enumerate(sorted(chapters), 1):
                 viewer = self._load_pages(chapter_id)
+
+                if not viewer.pages:
+                    log.warning(f"Chapter {chapter_id} only with Manga plus max available. Skipping.")
+                    continue
+
                 chapter = viewer.pages[-1].last_page.current_chapter
                 next_chapter = viewer.pages[-1].last_page.next_chapter
-                next_chapter = (
-                    next_chapter if next_chapter.chapter_id != 0 else None
-                )
+                next_chapter = next_chapter if next_chapter.chapter_id != 0 else None
                 chapter_name = viewer.chapter_name
+
                 log.info(
                     f"    {chapter_index}/{chapter_num}) "
                     f"Chapter {chapter_name}: {chapter.sub_title}"
@@ -169,23 +175,15 @@ class MangaLoader:
                 exporter = self.exporter(
                     title=title, chapter=chapter, next_chapter=next_chapter
                 )
-                pages = [
-                    p.manga_page for p in viewer.pages if p.manga_page.image_url
-                ]
+                pages = [p.manga_page for p in viewer.pages if p.manga_page.image_url]
 
-                with click.progressbar(
-                    pages, label=chapter_name, show_pos=True
-                ) as pbar:
+                with click.progressbar(pages, label=chapter_name, show_pos=True) as pbar:
                     page_counter = count()
                     for page_index, page in zip(page_counter, pbar):
                         if PageType(page.type) == PageType.double:
                             page_index = range(page_index, next(page_counter))
                         if not exporter.skip_image(page_index):
-                            # Todo use asyncio + async requests 3
                             image_blob = self._download_image(page.image_url)
-                            #image_blob = self._decrypt_image(
-                            #    page.image_url, page.encryption_key
-                            #)
                             exporter.add_image(image_blob, page_index)
 
                 exporter.close()
