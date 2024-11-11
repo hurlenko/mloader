@@ -1,8 +1,11 @@
+from io import BytesIO
 import zipfile
 from abc import ABCMeta, abstractmethod
 from itertools import chain
 from pathlib import Path
 from typing import Union, Optional
+from PIL import Image
+import io
 
 from mloader.constants import Language
 from mloader.response_pb2 import Title, Chapter
@@ -12,9 +15,12 @@ from mloader.utils import (
     chapter_name_to_int,
     is_windows,
 )
+from mloader.__version__ import __title__, __version__
 
 
 class ExporterBase(metaclass=ABCMeta):
+    FORMAT_REGISTRY = {}
+
     def __init__(
         self,
         destination: str,
@@ -108,6 +114,10 @@ class ExporterBase(metaclass=ABCMeta):
     def close(self):
         pass
 
+    def __init_subclass__(cls, **kwargs) -> None:
+        cls.FORMAT_REGISTRY[cls.format] = cls
+        return super().__init_subclass__(**kwargs)
+
     @abstractmethod
     def add_image(self, image_data: bytes, index: Union[int, range]):
         pass
@@ -116,8 +126,15 @@ class ExporterBase(metaclass=ABCMeta):
     def skip_image(self, index: Union[int, range]) -> bool:
         pass
 
+    @property
+    @abstractmethod
+    def format(self) -> str:
+        pass
+
 
 class RawExporter(ExporterBase):
+    format = "raw"
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.path = Path(self.destination, self.title_name)
@@ -136,6 +153,8 @@ class RawExporter(ExporterBase):
 
 
 class CBZExporter(ExporterBase):
+    format = "cbz"
+
     def __init__(self, compression=zipfile.ZIP_DEFLATED, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.path = Path(self.destination, self.title_name)
@@ -143,8 +162,10 @@ class CBZExporter(ExporterBase):
         self.path = self.path.joinpath(self.chapter_name).with_suffix(".cbz")
         self.skip_all_images = self.path.exists()
         if not self.skip_all_images:
+            # To avoid partially downloaded file
+            self.archive_buffer = BytesIO()
             self.archive = zipfile.ZipFile(
-                self.path, mode="w", compression=compression
+                self.archive_buffer, mode="w", compression=compression
             )
 
     def add_image(self, image_data: bytes, index: Union[int, range]):
@@ -160,3 +181,41 @@ class CBZExporter(ExporterBase):
         if self.skip_all_images:
             return
         self.archive.close()
+        self.path.write_bytes(self.archive_buffer.getvalue())
+
+
+class PDFExporter(ExporterBase):
+    format = "pdf"
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.path = Path(self.destination, self.title_name)
+        self.path.mkdir(parents=True, exist_ok=True)
+        self.path = self.path.joinpath(self.chapter_name).with_suffix(".pdf")
+        self.skip_all_images = self.path.exists()
+        self.images = []
+
+    def add_image(self, image_data: bytes, index: Union[int, range]):
+        if self.skip_all_images:
+            return
+        self.images.append(Image.open(io.BytesIO(image_data)))
+
+    def skip_image(self, index: Union[int, range]) -> bool:
+        return self.skip_all_images
+
+    def close(self):
+        if self.skip_all_images or not self.images:
+            return
+
+        app_name = f"{__title__} - {__version__}"
+
+        self.images[0].save(
+            self.path,
+            "PDF",
+            resolution=100.0,
+            save_all=True,
+            append_images=self.images[1:],
+            title=self.chapter_name,
+            producer=app_name,
+            creator=app_name,
+        )
