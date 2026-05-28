@@ -28,7 +28,7 @@ setup(
     python_requires=">=3.6",
     install_requires=[
         "Click>=6.2",
-        "protobuf~=3.6",
+        "protobuf>=3.6",
         "requests>=2"
     ],
     license=about["__license__"],
