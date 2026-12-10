@@ -1,4 +1,5 @@
 import logging
+import uuid
 from collections import namedtuple
 from functools import lru_cache
 from itertools import chain, count
@@ -35,13 +36,11 @@ class MangaLoader:
         self.split = split
         self._api_url = "https://jumpg-webapi.tokyo-cdn.com"
         self.session = Session()
-        with open("token.txt", "r", encoding="utf-8") as f:
-            current_token = f.read().strip()
         self.session.headers.update(
             {
                 "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; "
                 "rv:72.0) Gecko/20100101 Firefox/72.0",
-                "Session-Token": current_token,
+                "Session-Token": str(uuid.uuid1()),
             }
         )
 
